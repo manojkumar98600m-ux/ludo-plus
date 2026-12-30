@@ -6,6 +6,7 @@ import pg from 'pg';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import rateLimit from 'express-rate-limit';
+import { normalizeEmail, isValidEmail, isValidPassword, normalizeChatMessage, isValidChatMessage } from './validation.js';
 
 const app = express();
 const port = Number(process.env.PORT || 3000);
@@ -92,14 +93,12 @@ app.post('/api/auth/signup', async (req, res) => {
     if (!configured()) {
       return res.status(503).json({ error: 'Configure DATABASE_URL and JWT_SECRET (32+ chars).' });
     }
-    const email = typeof req.body?.email === 'string'
-      ? req.body.email.trim().toLowerCase()
-      : '';
+    const email = normalizeEmail(req.body?.email);
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
-    if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email) || email.length > 254) {
+    if (!isValidEmail(email)) {
       return res.status(400).json({ error: 'Valid email required.' });
     }
-    if (password.length < 10 || password.length > 128) {
+    if (!isValidPassword(password)) {
       return res.status(400).json({ error: 'Password must be 10–128 characters.' });
     }
     const hash = await bcrypt.hash(password, 12);
@@ -122,7 +121,7 @@ app.post('/api/auth/signup', async (req, res) => {
 app.post('/api/auth/login', async (req, res) => {
   try {
     if (!configured()) return res.status(503).json({ error: 'Server auth setup incomplete.' });
-    const email = String(req.body?.email || '').trim().toLowerCase();
+    const email = normalizeEmail(req.body?.email);
     const password = String(req.body?.password || '');
     const result = await pool.query(
       'SELECT id, email, password_hash FROM l2_users WHERE email = $1',
@@ -160,8 +159,8 @@ app.get('/api/history', auth, async (req, res) => {
 });
 
 app.post('/api/chat', auth, async (req, res) => {
-  const message = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
-  if (!message || message.length > 8000) {
+  const message = normalizeChatMessage(req.body?.message);
+  if (!isValidChatMessage(message)) {
     return res.status(400).json({ error: 'Message must be 1–8000 characters.' });
   }
   if (!ai) return res.status(503).json({ error: 'Set OPENAI_API_KEY on server.' });
