@@ -36,13 +36,21 @@ const { Pool } = pg;
 const pool = process.env.DATABASE_URL
   ? new Pool({
       connectionString: process.env.DATABASE_URL,
+      max: 10,
+      idleTimeoutMillis: 30000,
+      connectionTimeoutMillis: 10000,
       ssl: process.env.DATABASE_SSL === 'true'
         ? { rejectUnauthorized: false }
         : undefined
     })
   : null;
+if (pool) {
+  pool.on('error', error => {
+    console.error('Unexpected PostgreSQL pool error:', error.message);
+  });
+}
 const ai = process.env.OPENAI_API_KEY && process.env.OPENAI_API_KEY !== 'replace_me'
-  ? new OpenAI({ apiKey: process.env.OPENAI_API_KEY })
+  ? new OpenAI({ apiKey: process.env.OPENAI_API_KEY, timeout: 30000, maxRetries: 2 })
   : null;
 const secret = process.env.JWT_SECRET;
 const configured = () => Boolean(pool && secret && secret.length >= 32);
@@ -219,6 +227,8 @@ app.use((error, _req, res, _next) => {
   return res.status(500).json({ error: 'Internal server error.' });
 });
 
+let server;
+
 async function start() {
   if (pool) {
     await pool.query(`CREATE TABLE IF NOT EXISTS l2_users (
@@ -239,10 +249,23 @@ async function start() {
     );
     console.log('L-2 database schema ready');
   }
-  app.listen(port, () => console.log('L-2 API listening on ' + port));
+  server = app.listen(port, () => console.log('L-2 API listening on ' + port));
 }
 
-start().catch(error => {
+async function shutdown(signal) {
+  console.log('L-2 received ' + signal + ', shutting down');
+  if (server) {
+    await new Promise(resolve => server.close(resolve));
+  }
+  if (pool) await pool.end();
+  process.exit(0);
+}
+
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
+
+start().catch(async error => {
   console.error('L-2 startup failed:', error.message);
+  if (pool) await pool.end().catch(() => {});
   process.exit(1);
 });
