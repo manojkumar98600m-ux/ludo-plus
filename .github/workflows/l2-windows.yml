@@ -8,6 +8,7 @@ on:
 jobs:
   build:
     runs-on: windows-latest
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: L-2/desktop
@@ -17,6 +18,9 @@ jobs:
         with:
           node-version: 20
       - run: npm install
+      - run: node --check main.cjs
+      - run: node --check preload.cjs
+      - run: node --check renderer.js
       - run: npm run dist
       - uses: actions/upload-artifact@v4
         with:
