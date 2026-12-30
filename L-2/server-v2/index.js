@@ -9,6 +9,8 @@ import rateLimit from 'express-rate-limit';
 import { normalizeEmail, isValidEmail, isValidPassword, normalizeChatMessage, isValidChatMessage } from './validation.js';
 
 const app = express();
+// Render terminates TLS at its trusted edge proxy; use the client IP for rate limiting.
+app.set('trust proxy', 1);
 const port = Number(process.env.PORT || 3000);
 const origins = (process.env.CORS_ORIGIN || 'http://localhost:8081')
   .split(',')
