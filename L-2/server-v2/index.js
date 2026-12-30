@@ -136,7 +136,10 @@ app.post('/api/auth/login', asyncRoute(async (req, res) => {
   try {
     if (!configured()) return res.status(503).json({ error: 'Server auth setup incomplete.' });
     const email = normalizeEmail(req.body?.email);
-    const password = String(req.body?.password || '');
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    if (!isValidEmail(email) || !isValidPassword(password)) {
+      return res.status(400).json({ error: 'Valid email and password required.' });
+    }
     const result = await pool.query(
       'SELECT id, email, password_hash FROM l2_users WHERE email = $1',
       [email]
