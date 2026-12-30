@@ -1,4 +1,8 @@
 name: L-2 Android APK
+
+concurrency:
+  group: l2-android-${{ github.ref }}
+  cancel-in-progress: true
 on:
   workflow_dispatch:
   push:
