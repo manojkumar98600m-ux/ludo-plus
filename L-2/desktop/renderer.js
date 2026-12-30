@@ -1,7 +1,7 @@
 let token='',mode='login',api=localStorage.getItem('l2-api')||'http://localhost:3000';
 const $=id=>document.getElementById(id);
 $('api').value=api;$('apiAuth').value=api;
-async function call(path,body,auth=false){const r=await fetch(api.replace(/\/$/,'')+path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json',...(auth?{Authorization:'Bearer '+token}:{})},...(body?{body:JSON.stringify(body)}:{})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Request failed');return d;}
+async function call(path,body,auth=false){const r=await fetch(api.replace(/\/$/,'')+path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json',...(auth?{Authorization:'Bearer '+token}:{})},...(body?{body:JSON.stringify(body)}:{})});const d=await r.json();if(!r.ok){const error=new Error(d.error||'Request failed');error.status=r.status;throw error;}return d;}
 function showChat(){ $('auth').classList.add('hidden');$('app').classList.remove('hidden');$('logout').classList.remove('hidden');$('status').textContent='Signed in · '+api;}
 function add(role,content){const el=document.createElement('div');el.className='msg '+role;el.textContent=content;$('chat').appendChild(el);$('chat').scrollTop=$('chat').scrollHeight;}
 async function history(){try{const d=await call('/api/history',null,true);$('chat').textContent='';d.messages.forEach(m=>add(m.role,m.content));}catch(e){$('chatError').textContent=e.message;}}
@@ -23,8 +23,15 @@ $('send').onclick=send;$('message').addEventListener('keydown',e=>{if(e.key==='E
   showChat();
   await history();
  }catch(e){
-  token='';
-  await window.l2Desktop.clearSession().catch(()=>{});
-  $('status').textContent='Please sign in again';
+  if(e.status===401){
+   token='';
+   await window.l2Desktop.clearSession().catch(()=>{});
+   $('status').textContent='Session expired. Please sign in again.';
+  }else{
+   token=saved;
+   showChat();
+   $('status').textContent='Offline or API unavailable · session kept safely';
+   await history();
+  }
  }
 })();
