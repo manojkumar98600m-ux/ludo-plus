@@ -47,6 +47,10 @@ const ai = process.env.OPENAI_API_KEY && process.env.OPENAI_API_KEY !== 'replace
 const secret = process.env.JWT_SECRET;
 const configured = () => Boolean(pool && secret && secret.length >= 32);
 
+function asyncRoute(handler) {
+  return (req, res, next) => Promise.resolve(handler(req, res, next)).catch(next);
+}
+
 function sign(user) {
   return jwt.sign(
     { sub: String(user.id), email: user.email },
@@ -70,7 +74,7 @@ function auth(req, res, next) {
   }
 }
 
-app.get('/health', async (_req, res) => {
+app.get('/health', asyncRoute(async (_req, res) => {
   let databaseConnected = false;
   if (pool) {
     try {
@@ -86,9 +90,9 @@ app.get('/health', async (_req, res) => {
     authConfigured: configured(),
     aiConfigured: Boolean(ai)
   });
-});
+}));
 
-app.post('/api/auth/signup', async (req, res) => {
+app.post('/api/auth/signup', asyncRoute(async (req, res) => {
   try {
     if (!configured()) {
       return res.status(503).json({ error: 'Configure DATABASE_URL and JWT_SECRET (32+ chars).' });
@@ -116,9 +120,9 @@ app.post('/api/auth/signup', async (req, res) => {
     console.error('Signup failed:', error.message);
     return res.status(500).json({ error: 'Signup failed.' });
   }
-});
+}));
 
-app.post('/api/auth/login', async (req, res) => {
+app.post('/api/auth/login', asyncRoute(async (req, res) => {
   try {
     if (!configured()) return res.status(503).json({ error: 'Server auth setup incomplete.' });
     const email = normalizeEmail(req.body?.email);
@@ -139,26 +143,26 @@ app.post('/api/auth/login', async (req, res) => {
     console.error('Login failed:', error.message);
     return res.status(500).json({ error: 'Login failed.' });
   }
-});
+}));
 
-app.get('/api/auth/me', auth, async (req, res) => {
+app.get('/api/auth/me', auth, asyncRoute(async (req, res) => {
   const result = await pool.query(
     'SELECT id, email FROM l2_users WHERE id = $1',
     [req.user.sub]
   );
   if (!result.rows[0]) return res.status(401).json({ error: 'Account not found.' });
   return res.json({ user: result.rows[0] });
-});
+}));
 
-app.get('/api/history', auth, async (req, res) => {
+app.get('/api/history', auth, asyncRoute(async (req, res) => {
   const result = await pool.query(
     'SELECT id, role, content, created_at FROM l2_messages WHERE user_id = $1 ORDER BY id DESC LIMIT 50',
     [req.user.sub]
   );
   return res.json({ messages: result.rows.reverse() });
-});
+}));
 
-app.post('/api/chat', auth, async (req, res) => {
+app.post('/api/chat', auth, asyncRoute(async (req, res) => {
   const message = normalizeChatMessage(req.body?.message);
   if (!isValidChatMessage(message)) {
     return res.status(400).json({ error: 'Message must be 1–8000 characters.' });
@@ -199,6 +203,20 @@ app.post('/api/chat', auth, async (req, res) => {
   } finally {
     client.release();
   }
+}));
+
+app.use((req, res) => res.status(404).json({ error: 'Route not found.' }));
+
+app.use((error, _req, res, _next) => {
+  if (res.headersSent) return;
+  if (error?.type === 'entity.too.large') {
+    return res.status(413).json({ error: 'Request body is too large.' });
+  }
+  if (error instanceof SyntaxError && error.status === 400 && 'body' in error) {
+    return res.status(400).json({ error: 'Invalid JSON body.' });
+  }
+  console.error('Unhandled API error:', error?.message || 'Unknown error');
+  return res.status(500).json({ error: 'Internal server error.' });
 });
 
 async function start() {
