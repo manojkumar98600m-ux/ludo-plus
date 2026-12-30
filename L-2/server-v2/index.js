@@ -17,7 +17,18 @@ const ai=process.env.OPENAI_API_KEY&&process.env.OPENAI_API_KEY!=='replace_me'?n
 const configured=()=>Boolean(pool&&secret&&secret.length>=32);
 const sign=u=>jwt.sign({sub:String(u.id),email:u.email},secret,{expiresIn:'30d',issuer:'l2-api',audience:'l2-app'});
 function auth(req,res,next){if(!configured())return res.status(503).json({error:'Server auth setup incomplete.'});const h=req.headers.authorization||'';if(!h.startsWith('Bearer '))return res.status(401).json({error:'Please log in.'});try{req.user=jwt.verify(h.slice(7),secret,{issuer:'l2-api',audience:'l2-app'});next();}catch{return res.status(401).json({error:'Session expired.'});}}
-app.get('/health',(_q,s)=>s.json({ok:true,service:'l2-api',authConfigured:configured(),aiConfigured:Boolean(ai)}));
+app.get('/health',async(_q,s)=>{
+ let databaseConnected=false;
+ if(pool){try{await pool.query('SELECT 1');databaseConnected=true;}catch{}}
+ const ready=Boolean(databaseConnected&&configured()&&ai);
+ s.status(ready?200:503).json({
+  ok:ready,
+  service:'l2-api',
+  databaseConnected,
+  authConfigured:configured(),
+  aiConfigured:Boolean(ai)
+ });
+});
 app.post('/api/auth/signup',async(q,s)=>{try{if(!configured())return s.status(503).json({error:'Configure DATABASE_URL and JWT_SECRET (32+ chars).'});const email=typeof q.body?.email==='string'?q.body.email.trim().toLowerCase():'',password=typeof q.body?.password==='string'?q.body.password:'';if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.length>254)return s.status(400).json({error:'Valid email required.'});if(password.length<10||password.length>128)return s.status(400).json({error:'Password must be 10–128 characters.'});const hash=await bcrypt.hash(password,12),r=await pool.query('INSERT INTO l2_users(email,password_hash) VALUES($1,$2) RETURNING id,email',[email,hash]),u=r.rows[0];s.status(201).json({token:sign(u),user:{id:u.id,email:u.email}});}catch(e){if(e.code==='23505')return s.status(409).json({error:'Email already registered.'});console.error(e.message);s.status(500).json({error:'Signup failed.'});}});
 app.post('/api/auth/login',async(q,s)=>{try{if(!configured())return s.status(503).json({error:'Server auth setup incomplete.'});const email=String(q.body?.email||'').trim().toLowerCase(),password=String(q.body?.password||''),r=await pool.query('SELECT id,email,password_hash FROM l2_users WHERE email=$1',[email]),u=r.rows[0];if(!u||!(await bcrypt.compare(password,u.password_hash)))return s.status(401).json({error:'Email or password incorrect.'});s.json({token:sign(u),user:{id:u.id,email:u.email}});}catch(e){console.error(e.message);s.status(500).json({error:'Login failed.'});}});
 app.get('/api/auth/me',auth,async(q,s)=>{const r=await pool.query('SELECT id,email FROM l2_users WHERE id=$1',[q.user.sub]);if(!r.rows[0])return s.status(401).json({error:'Account not found.'});s.json({user:r.rows[0]});});
