@@ -9,7 +9,22 @@ function saveApiUrl(value){api=value.trim().replace(/\/$/,'');localStorage.setIt
 $('saveApi').onclick=()=>saveApiUrl($('api').value);
 $('apiAuth').addEventListener('change',()=>saveApiUrl($('apiAuth').value));
 $('toggleAuth').onclick=()=>{mode=mode==='login'?'signup':'login';$('authTitle').textContent=mode==='login'?'Login':'Create account';$('submitAuth').textContent=mode==='login'?'Login':'Sign up';$('toggleAuth').textContent=mode==='login'?'Create account':'Back to login';$('authError').textContent='';};
-$('submitAuth').onclick=async()=>{const email=$('email').value.trim(),password=$('password').value;$('authError').textContent='';$('submitAuth').disabled=true;try{const d=await call('/api/auth/'+mode,{email,password});token=d.token;showChat();await history();}catch(e){$('authError').textContent=e.message;}finally{$('submitAuth').disabled=false;}};
-$('logout').onclick=()=>{token='';$('app').classList.add('hidden');$('auth').classList.remove('hidden');$('logout').classList.add('hidden');$('chat').textContent='';};
+$('submitAuth').onclick=async()=>{const email=$('email').value.trim(),password=$('password').value;$('authError').textContent='';$('submitAuth').disabled=true;try{const d=await call('/api/auth/'+mode,{email,password});token=d.token;await window.l2Desktop.saveSession(token);showChat();await history();}catch(e){$('authError').textContent=e.message;}finally{$('submitAuth').disabled=false;}};
+$('logout').onclick=async()=>{token='';await window.l2Desktop.clearSession();$('app').classList.add('hidden');$('auth').classList.remove('hidden');$('logout').classList.add('hidden');$('chat').textContent='';};
 async function send(){const message=$('message').value.trim();if(!message)return;$('message').value='';add('user',message);$('send').disabled=true;$('chatError').textContent='';try{const d=await call('/api/chat',{message},true);add('assistant',d.reply);if('speechSynthesis'in window){const u=new SpeechSynthesisUtterance(d.reply);u.lang='hi-IN';u.rate=.94;u.pitch=1.08;speechSynthesis.speak(u);}}catch(e){$('chatError').textContent=e.message;}finally{$('send').disabled=false;}}
 $('send').onclick=send;$('message').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send();}});
+
+(async function restoreSession(){
+ try{
+  const saved=await window.l2Desktop.getSession();
+  if(!saved)return;
+  token=saved;
+  await call('/api/auth/me',null,true);
+  showChat();
+  await history();
+ }catch(e){
+  token='';
+  await window.l2Desktop.clearSession().catch(()=>{});
+  $('status').textContent='Please sign in again';
+ }
+})();
