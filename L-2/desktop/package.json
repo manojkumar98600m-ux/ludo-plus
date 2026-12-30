@@ -21,7 +21,8 @@
     "files": [
       "main.cjs",
       "preload.cjs",
-      "index.html"
+      "index.html",
+      "renderer.js"
     ],
     "win": {
       "target": [
