@@ -6,52 +6,226 @@ import pg from 'pg';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import rateLimit from 'express-rate-limit';
-const app=express(),port=Number(process.env.PORT||3000);
-const origins=(process.env.CORS_ORIGIN||'http://localhost:8081').split(',').map(x=>x.trim());
-app.use(cors({origin:(origin,cb)=>cb(null,!origin||origins.includes(origin))}));
-app.use(express.json({limit:'1mb'}));
-app.use('/api/auth',rateLimit({windowMs:900000,limit:20,standardHeaders:true,legacyHeaders:false}));
-app.use('/api/chat',rateLimit({windowMs:60000,limit:30,standardHeaders:true,legacyHeaders:false}));
-const {Pool}=pg,pool=process.env.DATABASE_URL?new Pool({connectionString:process.env.DATABASE_URL,ssl:process.env.DATABASE_SSL==='true'?{rejectUnauthorized:false}:undefined}):null;
-const ai=process.env.OPENAI_API_KEY&&process.env.OPENAI_API_KEY!=='replace_me'?new OpenAI({apiKey:process.env.OPENAI_API_KEY}):null,secret=process.env.JWT_SECRET;
-const configured=()=>Boolean(pool&&secret&&secret.length>=32);
-const sign=u=>jwt.sign({sub:String(u.id),email:u.email},secret,{expiresIn:'30d',issuer:'l2-api',audience:'l2-app'});
-function auth(req,res,next){if(!configured())return res.status(503).json({error:'Server auth setup incomplete.'});const h=req.headers.authorization||'';if(!h.startsWith('Bearer '))return res.status(401).json({error:'Please log in.'});try{req.user=jwt.verify(h.slice(7),secret,{issuer:'l2-api',audience:'l2-app'});next();}catch{return res.status(401).json({error:'Session expired.'});}}
-app.get('/health',async(_q,s)=>{
- let databaseConnected=false;
- if(pool){try{await pool.query('SELECT 1');databaseConnected=true;}catch{}}
- const ready=Boolean(databaseConnected&&configured()&&ai);
- s.status(ready?200:503).json({
-  ok:ready,
-  service:'l2-api',
-  databaseConnected,
-  authConfigured:configured(),
-  aiConfigured:Boolean(ai)
- });
-});
-app.post('/api/auth/signup',async(q,s)=>{try{if(!configured())return s.status(503).json({error:'Configure DATABASE_URL and JWT_SECRET (32+ chars).'});const email=typeof q.body?.email==='string'?q.body.email.trim().toLowerCase():'',password=typeof q.body?.password==='string'?q.body.password:'';if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.length>254)return s.status(400).json({error:'Valid email required.'});if(password.length<10||password.length>128)return s.status(400).json({error:'Password must be 10–128 characters.'});const hash=await bcrypt.hash(password,12),r=await pool.query('INSERT INTO l2_users(email,password_hash) VALUES($1,$2) RETURNING id,email',[email,hash]),u=r.rows[0];s.status(201).json({token:sign(u),user:{id:u.id,email:u.email}});}catch(e){if(e.code==='23505')return s.status(409).json({error:'Email already registered.'});console.error(e.message);s.status(500).json({error:'Signup failed.'});}});
-app.post('/api/auth/login',async(q,s)=>{try{if(!configured())return s.status(503).json({error:'Server auth setup incomplete.'});const email=String(q.body?.email||'').trim().toLowerCase(),password=String(q.body?.password||''),r=await pool.query('SELECT id,email,password_hash FROM l2_users WHERE email=$1',[email]),u=r.rows[0];if(!u||!(await bcrypt.compare(password,u.password_hash)))return s.status(401).json({error:'Email or password incorrect.'});s.json({token:sign(u),user:{id:u.id,email:u.email}});}catch(e){console.error(e.message);s.status(500).json({error:'Login failed.'});}});
-app.get('/api/auth/me',auth,async(q,s)=>{const r=await pool.query('SELECT id,email FROM l2_users WHERE id=$1',[q.user.sub]);if(!r.rows[0])return s.status(401).json({error:'Account not found.'});s.json({user:r.rows[0]});});
-app.get('/api/history',auth,async(q,s)=>{const r=await pool.query('SELECT id,role,content,created_at FROM l2_messages WHERE user_id=$1 ORDER BY id DESC LIMIT 50',[q.user.sub]);s.json({messages:r.rows.reverse()});});
-app.post('/api/chat',auth,async(q,s)=>{try{const message=typeof q.body?.message==='string'?q.body.message.trim():'';if(!message||message.length>8000)return s.status(400).json({error:'Message must be 1–8000 characters.'});if(!ai)return s.status(503).json({error:'Set OPENAI_API_KEY on server.'});await pool.query('INSERT INTO l2_messages(user_id,role,content) VALUES($1,$2,$3)',[q.user.sub,'user',message]);const r=await ai.responses.create({model:'gpt-4.1-mini',input:message}),reply=r.output_text||'माफ़ कीजिए, जवाब नहीं मिल पाया।';await pool.query('INSERT INTO l2_messages(user_id,role,content) VALUES($1,$2,$3)',[q.user.sub,'assistant',reply]);s.json({reply});}catch(e){console.error(e.message);s.status(500).json({error:'AI request failed.'});}});
-async function start(){
- if(pool){
-  await pool.query(`CREATE TABLE IF NOT EXISTS l2_users (
-   id BIGSERIAL PRIMARY KEY,
-   email TEXT NOT NULL UNIQUE,
-   password_hash TEXT NOT NULL,
-   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-  )`);
-  await pool.query(`CREATE TABLE IF NOT EXISTS l2_messages (
-   id BIGSERIAL PRIMARY KEY,
-   user_id BIGINT NOT NULL REFERENCES l2_users(id) ON DELETE CASCADE,
-   role TEXT NOT NULL CHECK (role IN ('user','assistant')),
-   content TEXT NOT NULL CHECK (length(content) <= 8000),
-   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-  )`);
-  await pool.query('CREATE INDEX IF NOT EXISTS l2_messages_user_created_idx ON l2_messages(user_id, created_at DESC)');
-  console.log('L-2 database schema ready');
- }
- app.listen(port,()=>console.log('L-2 API listening on '+port));
+
+const app = express();
+const port = Number(process.env.PORT || 3000);
+const origins = (process.env.CORS_ORIGIN || 'http://localhost:8081')
+  .split(',')
+  .map(value => value.trim())
+  .filter(Boolean);
+
+app.use(cors({
+  origin: (origin, callback) => callback(null, !origin || origins.includes(origin))
+}));
+app.use(express.json({ limit: '1mb' }));
+app.use('/api/auth', rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 20,
+  standardHeaders: true,
+  legacyHeaders: false
+}));
+app.use('/api/chat', rateLimit({
+  windowMs: 60 * 1000,
+  limit: 30,
+  standardHeaders: true,
+  legacyHeaders: false
+}));
+
+const { Pool } = pg;
+const pool = process.env.DATABASE_URL
+  ? new Pool({
+      connectionString: process.env.DATABASE_URL,
+      ssl: process.env.DATABASE_SSL === 'true'
+        ? { rejectUnauthorized: false }
+        : undefined
+    })
+  : null;
+const ai = process.env.OPENAI_API_KEY && process.env.OPENAI_API_KEY !== 'replace_me'
+  ? new OpenAI({ apiKey: process.env.OPENAI_API_KEY })
+  : null;
+const secret = process.env.JWT_SECRET;
+const configured = () => Boolean(pool && secret && secret.length >= 32);
+
+function sign(user) {
+  return jwt.sign(
+    { sub: String(user.id), email: user.email },
+    secret,
+    { expiresIn: '30d', issuer: 'l2-api', audience: 'l2-app' }
+  );
 }
-start().catch(error=>{console.error('L-2 startup failed:',error.message);process.exit(1)});
+
+function auth(req, res, next) {
+  if (!configured()) return res.status(503).json({ error: 'Server auth setup incomplete.' });
+  const header = req.headers.authorization || '';
+  if (!header.startsWith('Bearer ')) return res.status(401).json({ error: 'Please log in.' });
+  try {
+    req.user = jwt.verify(header.slice(7), secret, {
+      issuer: 'l2-api',
+      audience: 'l2-app'
+    });
+    next();
+  } catch {
+    return res.status(401).json({ error: 'Session expired.' });
+  }
+}
+
+app.get('/health', async (_req, res) => {
+  let databaseConnected = false;
+  if (pool) {
+    try {
+      await pool.query('SELECT 1');
+      databaseConnected = true;
+    } catch {}
+  }
+  const ready = Boolean(databaseConnected && configured() && ai);
+  res.status(ready ? 200 : 503).json({
+    ok: ready,
+    service: 'l2-api',
+    databaseConnected,
+    authConfigured: configured(),
+    aiConfigured: Boolean(ai)
+  });
+});
+
+app.post('/api/auth/signup', async (req, res) => {
+  try {
+    if (!configured()) {
+      return res.status(503).json({ error: 'Configure DATABASE_URL and JWT_SECRET (32+ chars).' });
+    }
+    const email = typeof req.body?.email === 'string'
+      ? req.body.email.trim().toLowerCase()
+      : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email) || email.length > 254) {
+      return res.status(400).json({ error: 'Valid email required.' });
+    }
+    if (password.length < 10 || password.length > 128) {
+      return res.status(400).json({ error: 'Password must be 10–128 characters.' });
+    }
+    const hash = await bcrypt.hash(password, 12);
+    const result = await pool.query(
+      'INSERT INTO l2_users(email, password_hash) VALUES($1, $2) RETURNING id, email',
+      [email, hash]
+    );
+    const user = result.rows[0];
+    return res.status(201).json({
+      token: sign(user),
+      user: { id: user.id, email: user.email }
+    });
+  } catch (error) {
+    if (error.code === '23505') return res.status(409).json({ error: 'Email already registered.' });
+    console.error('Signup failed:', error.message);
+    return res.status(500).json({ error: 'Signup failed.' });
+  }
+});
+
+app.post('/api/auth/login', async (req, res) => {
+  try {
+    if (!configured()) return res.status(503).json({ error: 'Server auth setup incomplete.' });
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const password = String(req.body?.password || '');
+    const result = await pool.query(
+      'SELECT id, email, password_hash FROM l2_users WHERE email = $1',
+      [email]
+    );
+    const user = result.rows[0];
+    if (!user || !(await bcrypt.compare(password, user.password_hash))) {
+      return res.status(401).json({ error: 'Email or password incorrect.' });
+    }
+    return res.json({
+      token: sign(user),
+      user: { id: user.id, email: user.email }
+    });
+  } catch (error) {
+    console.error('Login failed:', error.message);
+    return res.status(500).json({ error: 'Login failed.' });
+  }
+});
+
+app.get('/api/auth/me', auth, async (req, res) => {
+  const result = await pool.query(
+    'SELECT id, email FROM l2_users WHERE id = $1',
+    [req.user.sub]
+  );
+  if (!result.rows[0]) return res.status(401).json({ error: 'Account not found.' });
+  return res.json({ user: result.rows[0] });
+});
+
+app.get('/api/history', auth, async (req, res) => {
+  const result = await pool.query(
+    'SELECT id, role, content, created_at FROM l2_messages WHERE user_id = $1 ORDER BY id DESC LIMIT 50',
+    [req.user.sub]
+  );
+  return res.json({ messages: result.rows.reverse() });
+});
+
+app.post('/api/chat', auth, async (req, res) => {
+  const message = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
+  if (!message || message.length > 8000) {
+    return res.status(400).json({ error: 'Message must be 1–8000 characters.' });
+  }
+  if (!ai) return res.status(503).json({ error: 'Set OPENAI_API_KEY on server.' });
+
+  const client = await pool.connect();
+  try {
+    const history = await client.query(
+      'SELECT role, content FROM l2_messages WHERE user_id = $1 ORDER BY id DESC LIMIT 20',
+      [req.user.sub]
+    );
+    const conversation = history.rows.reverse().map(item => ({
+      role: item.role,
+      content: item.content
+    }));
+    conversation.push({ role: 'user', content: message });
+
+    const response = await ai.responses.create({
+      model: 'gpt-4.1-mini',
+      instructions: 'You are L-2, a helpful personal AI assistant. Reply naturally and clearly. Prefer Hindi when the user writes in Hindi. Use the conversation history when relevant. Never claim to have performed actions you did not perform.',
+      input: conversation,
+      max_output_tokens: 900
+    });
+    const reply = response.output_text || 'माफ़ कीजिए, जवाब नहीं मिल पाया।';
+
+    await client.query('BEGIN');
+    await client.query(
+      'INSERT INTO l2_messages(user_id, role, content) VALUES($1, $2, $3), ($1, $4, $5)',
+      [req.user.sub, 'user', message, 'assistant', reply]
+    );
+    await client.query('COMMIT');
+    return res.json({ reply });
+  } catch (error) {
+    try { await client.query('ROLLBACK'); } catch {}
+    console.error('Chat failed:', error.message);
+    return res.status(500).json({ error: 'AI request failed. Please try again.' });
+  } finally {
+    client.release();
+  }
+});
+
+async function start() {
+  if (pool) {
+    await pool.query(`CREATE TABLE IF NOT EXISTS l2_users (
+      id BIGSERIAL PRIMARY KEY,
+      email TEXT NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )`);
+    await pool.query(`CREATE TABLE IF NOT EXISTS l2_messages (
+      id BIGSERIAL PRIMARY KEY,
+      user_id BIGINT NOT NULL REFERENCES l2_users(id) ON DELETE CASCADE,
+      role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+      content TEXT NOT NULL CHECK (length(content) <= 8000),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )`);
+    await pool.query(
+      'CREATE INDEX IF NOT EXISTS l2_messages_user_created_idx ON l2_messages(user_id, created_at DESC)'
+    );
+    console.log('L-2 database schema ready');
+  }
+  app.listen(port, () => console.log('L-2 API listening on ' + port));
+}
+
+start().catch(error => {
+  console.error('L-2 startup failed:', error.message);
+  process.exit(1);
+});
