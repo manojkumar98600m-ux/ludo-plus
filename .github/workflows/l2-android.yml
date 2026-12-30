@@ -23,6 +23,10 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: android-actions/setup-android@v3
+        with:
+          tools: platform-tools
+          packages: platforms;android-35,build-tools;35.0.0
+          accept-android-sdk-licenses: true
       - run: npm install
       - run: npx expo prebuild --platform android --no-install
       - run: chmod +x android/gradlew && cd android && ./gradlew assembleDebug
