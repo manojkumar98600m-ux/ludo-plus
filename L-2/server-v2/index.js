@@ -23,4 +23,24 @@ app.post('/api/auth/login',async(q,s)=>{try{if(!configured())return s.status(503
 app.get('/api/auth/me',auth,async(q,s)=>{const r=await pool.query('SELECT id,email FROM l2_users WHERE id=$1',[q.user.sub]);if(!r.rows[0])return s.status(401).json({error:'Account not found.'});s.json({user:r.rows[0]});});
 app.get('/api/history',auth,async(q,s)=>{const r=await pool.query('SELECT id,role,content,created_at FROM l2_messages WHERE user_id=$1 ORDER BY id DESC LIMIT 50',[q.user.sub]);s.json({messages:r.rows.reverse()});});
 app.post('/api/chat',auth,async(q,s)=>{try{const message=typeof q.body?.message==='string'?q.body.message.trim():'';if(!message||message.length>8000)return s.status(400).json({error:'Message must be 1–8000 characters.'});if(!ai)return s.status(503).json({error:'Set OPENAI_API_KEY on server.'});await pool.query('INSERT INTO l2_messages(user_id,role,content) VALUES($1,$2,$3)',[q.user.sub,'user',message]);const r=await ai.responses.create({model:'gpt-4.1-mini',input:message}),reply=r.output_text||'माफ़ कीजिए, जवाब नहीं मिल पाया।';await pool.query('INSERT INTO l2_messages(user_id,role,content) VALUES($1,$2,$3)',[q.user.sub,'assistant',reply]);s.json({reply});}catch(e){console.error(e.message);s.status(500).json({error:'AI request failed.'});}});
-app.listen(port,()=>console.log('L-2 API listening on '+port));
+async function start(){
+ if(pool){
+  await pool.query(`CREATE TABLE IF NOT EXISTS l2_users (
+   id BIGSERIAL PRIMARY KEY,
+   email TEXT NOT NULL UNIQUE,
+   password_hash TEXT NOT NULL,
+   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS l2_messages (
+   id BIGSERIAL PRIMARY KEY,
+   user_id BIGINT NOT NULL REFERENCES l2_users(id) ON DELETE CASCADE,
+   role TEXT NOT NULL CHECK (role IN ('user','assistant')),
+   content TEXT NOT NULL CHECK (length(content) <= 8000),
+   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`);
+  await pool.query('CREATE INDEX IF NOT EXISTS l2_messages_user_created_idx ON l2_messages(user_id, created_at DESC)');
+  console.log('L-2 database schema ready');
+ }
+ app.listen(port,()=>console.log('L-2 API listening on '+port));
+}
+start().catch(error=>{console.error('L-2 startup failed:',error.message);process.exit(1)});
