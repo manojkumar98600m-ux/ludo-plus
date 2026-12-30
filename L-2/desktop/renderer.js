@@ -16,8 +16,9 @@ async function send(){const message=$('message').value.trim();if(!message)return
 $('send').onclick=send;$('message').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send();}});
 
 (async function restoreSession(){
+ let saved='';
  try{
-  const saved=await window.l2Desktop.getSession();
+  saved=await window.l2Desktop.getSession();
   if(!saved)return;
   token=saved;
   await call('/api/auth/me',null,true);
