@@ -5,11 +5,11 @@ on:
   push:
     paths:
       - "package.json"
+      - "package-lock.json"
       - "capacitor.config.json"
       - ".github/workflows/build-android.yml"
-      - "**.tsx"
-      - "**.ts"
-      - "**.css"
+      - "src/**"
+      - "public/**"
       - "index.html"
 
 permissions:
