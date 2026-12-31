@@ -6,14 +6,14 @@ This checklist separates successful CI packaging from real-device and production
 
 - Android: GitHub Actions produces a **debug APK**. It is not signed with a Play Store release key.
 - Windows: GitHub Actions produces an NSIS installer. It has not been signed with a Windows code-signing certificate.
-- API: server CI runs syntax checks and unit tests. The hosted API and PostgreSQL database are not deployed yet.
+- API: Render deployment is live; startup logs confirm database schema readiness and the API listening on its assigned port. External health endpoint verification and client smoke tests remain pending.
 
 ## Before testing either client
 
-- [ ] Deploy the API using `deploy/render.yaml` from branch `l-2`.
+- [x] Deploy the API using `deploy/render.yaml` from branch `l-2`.
 - [ ] Set `OPENAI_API_KEY` privately in the hosting dashboard.
 - [ ] Confirm `/health` returns HTTP 200 and all readiness fields are true.
-- [ ] Copy the HTTPS API origin. Do not use localhost on a physical phone or another computer.
+- [x] Set the default HTTPS API origin in Android and Windows clients. Do not use localhost on a physical phone or another computer.
 
 ## Android smoke test
 
