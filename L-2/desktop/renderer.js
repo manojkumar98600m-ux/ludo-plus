@@ -1,4 +1,4 @@
-let token='',mode='login',api=localStorage.getItem('l2-api')||'http://localhost:3000';
+let token='',mode='login',api=localStorage.getItem('l2-api')||'https://l2-assistant-api-8g1u.onrender.com';
 const $=id=>document.getElementById(id);
 $('api').value=api;$('apiAuth').value=api;
 function validateApiUrl(value){let u;try{u=new URL(value.trim());}catch{throw new Error('Valid API URL डालें');}const local=['localhost','127.0.0.1','[::1]'].includes(u.hostname);if(u.protocol!=='https:'&&!(u.protocol==='http:'&&local))throw new Error('Production में HTTPS API URL जरूरी है');if(u.username||u.password)throw new Error('API URL में username/password नहीं डालें');return u.origin;}
