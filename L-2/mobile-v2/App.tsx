@@ -6,7 +6,7 @@ import {ExpoSpeechRecognitionModule,useSpeechRecognitionEvent} from 'expo-speech
 type Msg={role:'user'|'assistant';content:string};
 export default function App(){
  const [email,setEmail]=useState(''),[password,setPassword]=useState(''),[token,setToken]=useState(''),[mode,setMode]=useState<'login'|'signup'>('login');
- const [apiUrl,setApiUrl]=useState(process.env.EXPO_PUBLIC_API_URL||'');
+ const [apiUrl,setApiUrl]=useState(process.env.EXPO_PUBLIC_API_URL||'https://l2-assistant-api-8g1u.onrender.com');
  useEffect(()=>{(async()=>{try{const savedUrl=await SecureStore.getItemAsync('l2_api_url');const savedToken=await SecureStore.getItemAsync('l2_auth_token');if(savedUrl)setApiUrl(savedUrl);if(savedToken)setToken(savedToken);}catch{setError('Saved session could not be restored. Please log in again.')}})()},[]);
  const [messages,setMessages]=useState<Msg[]>([{role:'assistant',content:'नमस्ते! मैं L-2 हूँ।'}]);
  const [listening,setListening]=useState(false);
